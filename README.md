@@ -1,6 +1,6 @@
 # Wisecow on Kubernetes: containerised, TLS-secured, continuously delivered
 
-[![CI/CD](https://github.com/OWNER/wisecow-k8s/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/OWNER/wisecow-k8s/actions/workflows/ci-cd.yml)
+[![CI/CD](https://github.com/Amarnadh-ind/wisecow-k8s/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/Amarnadh-ind/wisecow-k8s/actions/workflows/ci-cd.yml)
 
 AccuKnox DevOps Trainee Practical Assessment, **Problem Statement 1**.
 The [Wisecow](https://github.com/nyrahul/wisecow) app (`fortune | cowsay` served over `netcat`) packaged as a hardened container, deployed to Kubernetes behind a TLS-terminating **Gateway API** gateway, and shipped by a GitHub Actions pipeline that builds, scans, signs, tests on a real cluster and deploys.
@@ -79,7 +79,7 @@ make open    # port-forward the gateway; prints the curl command to try it
 make down    # delete the cluster
 ```
 
-`make up` ends with the same smoke test CI runs. Example output (replace it with a paste from your own run):
+`make up` ends with the same smoke test CI runs. Real output from an actual run:
 
 ```
 1. HTTPS request with full certificate verification

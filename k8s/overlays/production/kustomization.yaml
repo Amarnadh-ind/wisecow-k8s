@@ -13,7 +13,7 @@ resources:
 
 images:
   - name: wisecow
-    newName: ghcr.io/OWNER/wisecow # CI sets this to the pushed image digest
+    newName: ghcr.io/Amarnadh-ind/wisecow # CI sets this to the pushed image digest
     newTag: latest
 
 patches:
