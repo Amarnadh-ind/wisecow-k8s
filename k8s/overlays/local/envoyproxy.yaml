@@ -1,0 +1,13 @@
+# kind has no cloud load balancer, so expose the Envoy proxy as ClusterIP.
+# Tests and `make open` reach it with `kubectl port-forward`.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: wisecow-proxy
+  namespace: wisecow
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        type: ClusterIP

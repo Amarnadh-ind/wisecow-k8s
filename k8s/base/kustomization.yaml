@@ -1,0 +1,29 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: wisecow
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: wisecow
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - deployment.yaml
+  - service.yaml
+  - certificate.yaml
+  - gateway.yaml
+  - httproute.yaml
+  - traffic-policy.yaml
+  - hpa.yaml
+  - pdb.yaml
+  - networkpolicy.yaml
+
+# Logical image name; overlays (and CI) point it at a real registry + digest.
+images:
+  - name: wisecow
+    newName: wisecow
+    newTag: latest

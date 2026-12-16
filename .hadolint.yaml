@@ -1,0 +1,4 @@
+# DL3008 (pin apt versions) is ignored inline: Debian point releases drop old
+# package versions, which breaks pinned builds. We pin the base image tag and
+# rebuild weekly (see ci-cd.yml schedule) so security fixes flow in instead.
+failure-threshold: warning

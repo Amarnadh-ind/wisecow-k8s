@@ -1,0 +1,22 @@
+# The namespace is default-deny. cert-manager runs its temporary HTTP-01 solver
+# pod in this namespace, so the gateway must be allowed to reach it, or
+# Let's Encrypt validation silently times out.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-acme-http01-solver
+  namespace: wisecow
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+      ports:
+        - protocol: TCP
+          port: 8089

@@ -1,0 +1,35 @@
+# Private CA chain for local/CI TLS:
+#   self-signed bootstrap issuer -> CA certificate -> CA ClusterIssuer
+# The CA cert is exported so curl can verify the chain (no `-k`).
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned-bootstrap
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wisecow-local-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: Wisecow Local CA
+  secretName: wisecow-local-ca
+  duration: 8760h # 1y
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: selfsigned-bootstrap
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: wisecow-local-ca
+spec:
+  ca:
+    secretName: wisecow-local-ca

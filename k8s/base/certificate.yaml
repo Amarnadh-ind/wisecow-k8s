@@ -1,0 +1,22 @@
+# TLS certificate for the Gateway's HTTPS listener, issued and renewed by
+# cert-manager. Overlays choose the issuer (local CA or Let's Encrypt) and host.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wisecow-tls
+  labels:
+    app.kubernetes.io/name: wisecow
+spec:
+  secretName: wisecow-tls
+  dnsNames:
+    - wisecow.local
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: wisecow-local-ca
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  duration: 2160h # 90d
+  renewBefore: 720h # 30d

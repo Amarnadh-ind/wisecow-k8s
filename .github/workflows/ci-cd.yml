@@ -1,0 +1,323 @@
+# Wisecow CI/CD
+#
+#   lint ──┬── build: scan (Trivy gate) → push multi-arch to GHCR → SBOM + provenance → cosign sign
+#          └── e2e:   real kind cluster → Envoy Gateway + cert-manager → deploy → HTTPS/security tests
+#                       │
+#   deploy (main/tags) ◄┘ pinned by digest, server-side dry run, auto-rollback, public smoke test
+#
+# Supply-chain hygiene: every third-party action is pinned to a full commit SHA
+# (tags are mutable - see the March 2026 trivy-action tag hijack), the default
+# token is read-only, and each job requests only the permissions it needs.
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE"]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 2 * * 1" # weekly rebuild picks up Debian security fixes
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io
+  HELM_VERSION: v4.3.3
+
+jobs:
+  lint:
+    name: Lint & validate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ShellCheck
+        run: shellcheck wisecow.sh scripts/*.sh
+
+      - name: Hadolint (Dockerfile best practices)
+        run: docker run --rm -v "$PWD:/w" -w /w hadolint/hadolint:v2.16.1 hadolint Dockerfile
+
+      - name: yamllint
+        run: |
+          pipx install yamllint==1.38.0
+          yamllint -s .
+
+      - name: actionlint (workflow syntax)
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
+      - name: Render overlays and validate schemas (kubeconform)
+        run: |
+          curl -sSfL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz \
+            | tar xz kubeconform
+          for overlay in local production; do
+            echo "::group::overlay ${overlay}"
+            # Core kinds are validated strictly here; CRDs (Gateway API,
+            # cert-manager, Envoy Gateway) are validated by the API server in
+            # the e2e job's server-side dry run, against the real CRD versions.
+            kubectl kustomize "k8s/overlays/${overlay}" \
+              | ./kubeconform -strict -summary -ignore-missing-schemas
+            echo "::endgroup::"
+          done
+
+  build:
+    name: Build, scan, push & sign
+    needs: lint
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write # push to GHCR
+      id-token: write # cosign keyless signing via GitHub OIDC
+      security-events: write # upload Trivy SARIF to code scanning
+    outputs:
+      image: ${{ steps.vars.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compute image name (GHCR requires lowercase)
+        id: vars
+        run: echo "image=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/wisecow" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Image tags and OCI labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.vars.outputs.image }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build image for scanning (amd64, loaded locally)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: wisecow:scan
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy gate - fail on fixable CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: wisecow:scan
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+      - name: Trivy report (HIGH + CRITICAL, SARIF)
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: wisecow:scan
+          severity: HIGH,CRITICAL
+          format: sarif
+          output: trivy.sarif
+          exit-code: "0"
+
+      - name: Upload scan results to GitHub code scanning
+        if: always() && github.event_name != 'pull_request'
+        continue-on-error: true # code scanning needs a public repo or GHAS
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-image
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch image (amd64 + arm64) with SBOM and provenance
+        id: push
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          sbom: true
+          provenance: mode=max
+
+      - name: Install cosign
+        if: github.event_name != 'pull_request'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign image by digest (keyless, Sigstore)
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ steps.vars.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Summary
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ steps.vars.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          REPO: ${{ github.repository }}
+        run: |
+          {
+            echo "### Image published"
+            echo '```'
+            echo "${IMAGE}@${DIGEST}"
+            echo '```'
+            echo "Tags:"
+            echo '```'
+            echo "${TAGS}"
+            echo '```'
+            echo "Verify the signature:"
+            echo '```'
+            echo "cosign verify ${IMAGE}@${DIGEST} \\"
+            echo "  --certificate-identity-regexp 'https://github.com/${REPO}/.github/workflows/' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  e2e:
+    name: E2E on kind (TLS, hardening, NetworkPolicy)
+    needs: lint
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Create kind cluster (2 nodes)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: wisecow
+          config: kind-config.yaml
+
+      - name: Install platform (Envoy Gateway, cert-manager, GatewayClass)
+        run: bash scripts/setup-platform.sh
+
+      - name: Build image and load it into kind
+        run: |
+          docker build -t wisecow:local .
+          kind load docker-image wisecow:local --name wisecow
+
+      - name: Deploy (local overlay)
+        run: bash scripts/deploy.sh local
+
+      - name: Smoke test over HTTPS
+        run: bash scripts/smoke-test.sh
+
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl get nodes -o wide
+          kubectl get all,gateway,httproute,certificate,certificaterequest,networkpolicy -n wisecow -o wide
+          kubectl -n wisecow describe pods gateway certificate
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60
+          kubectl -n envoy-gateway-system logs deploy/envoy-gateway --tail=100
+          kubectl -n cert-manager logs deploy/cert-manager --tail=100
+          kubectl -n wisecow logs deploy/wisecow --tail=50
+
+  deploy:
+    name: Deploy to Kubernetes
+    needs: [build, e2e]
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    environment:
+      name: production
+      url: ${{ vars.WISECOW_HOST && format('https://{0}', vars.WISECOW_HOST) || '' }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false # never interrupt a rollout half-way
+    env:
+      KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check for cluster credentials
+        id: creds
+        run: |
+          if [[ -z "${KUBECONFIG_B64}" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Production deploy skipped"
+              echo "No \`KUBECONFIG_B64\` secret on the **production** environment."
+              echo "This exact build was still deployed and tested on a real cluster by the **e2e** job."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure kubectl
+        if: steps.creds.outputs.configured == 'true'
+        run: |
+          umask 077
+          echo "${KUBECONFIG_B64}" | base64 -d > "${RUNNER_TEMP}/kubeconfig"
+          echo "KUBECONFIG=${RUNNER_TEMP}/kubeconfig" >> "$GITHUB_ENV"
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        if: steps.creds.outputs.configured == 'true'
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Install / upgrade platform components
+        if: steps.creds.outputs.configured == 'true' && vars.MANAGE_PLATFORM == 'true'
+        run: bash scripts/setup-platform.sh
+
+      - name: Deploy image pinned by digest (auto-rollback on failure)
+        if: steps.creds.outputs.configured == 'true'
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}@${{ needs.build.outputs.digest }}
+          WISECOW_HOST: ${{ vars.WISECOW_HOST }}
+          ACME_EMAIL: ${{ vars.ACME_EMAIL }}
+        run: bash scripts/deploy.sh production
+
+      - name: Smoke test the public endpoint
+        if: steps.creds.outputs.configured == 'true' && vars.WISECOW_HOST != ''
+        env:
+          WISECOW_HOST: ${{ vars.WISECOW_HOST }}
+        run: |
+          ready="$(kubectl -n wisecow get certificate wisecow-tls \
+            -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')"
+          if [[ "$ready" != "True" ]]; then
+            echo "::warning::Certificate not issued yet (DNS pending?) - skipping public smoke test"
+            exit 0
+          fi
+          bash scripts/smoke-test.sh "https://${WISECOW_HOST}"

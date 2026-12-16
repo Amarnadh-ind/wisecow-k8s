@@ -1,0 +1,39 @@
+# The upstream app serves one connection at a time and briefly stops listening
+# between requests. Instead of rewriting the app, the gateway retries a refused
+# connection (safe: every route is an idempotent GET) on the same or another pod.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: wisecow-retry
+  labels:
+    app.kubernetes.io/name: wisecow
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: wisecow
+  retry:
+    numRetries: 5
+    perRetry:
+      backOff:
+        baseInterval: 25ms
+        maxInterval: 250ms
+      timeout: 2s
+    retryOn:
+      triggers:
+        - connect-failure
+---
+# Client-facing TLS policy: TLS 1.2 minimum.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: wisecow-tls
+  labels:
+    app.kubernetes.io/name: wisecow
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: wisecow
+  tls:
+    minVersion: "1.2"

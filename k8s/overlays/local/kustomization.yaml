@@ -1,0 +1,43 @@
+# Local / CI overlay: self-signed CA for TLS, gateway exposed as ClusterIP
+# (reach it with port-forward), fixed 2 replicas (no metrics-server needed).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - ca-issuer.yaml
+  - envoyproxy.yaml
+
+images:
+  - name: wisecow
+    newName: wisecow
+    newTag: local
+
+patches:
+  - target:
+      kind: Gateway
+      name: wisecow
+    patch: |-
+      - op: add
+        path: /spec/infrastructure
+        value:
+          parametersRef:
+            group: gateway.envoyproxy.io
+            kind: EnvoyProxy
+            name: wisecow-proxy
+  - target:
+      kind: Deployment
+      name: wisecow
+    patch: |-
+      - op: add
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: wisecow
+    patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: wisecow

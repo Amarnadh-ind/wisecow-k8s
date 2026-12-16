@@ -1,0 +1,8 @@
+# Two-node kind cluster: lets topologySpreadConstraints spread the replicas.
+# kind >= 0.24 ships kindnet with NetworkPolicy enforcement.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: wisecow
+nodes:
+  - role: control-plane
+  - role: worker

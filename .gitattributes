@@ -1,0 +1,4 @@
+# Force LF everywhere: CRLF line endings break bash scripts and YAML in CI
+# (matters when the repo is committed from Windows).
+* text=auto eol=lf
+*.sh text eol=lf

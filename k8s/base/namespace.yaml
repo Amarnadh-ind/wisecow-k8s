@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: wisecow
+  labels:
+    # Pod Security Admission: reject any pod that is not fully hardened.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+  annotations:
+    # KubeArmor: block any process not explicitly allowed (see k8s/security).
+    # File/network stay in audit so the allow-list can be tuned from logs first.
+    kubearmor-process-posture: block
+    kubearmor-file-posture: audit
+    kubearmor-network-posture: audit

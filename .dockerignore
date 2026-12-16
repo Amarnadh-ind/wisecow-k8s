@@ -1,0 +1,3 @@
+# Allow-list: only the app script goes into the build context.
+*
+!wisecow.sh

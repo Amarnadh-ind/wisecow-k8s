@@ -1,0 +1,31 @@
+# Zero-trust networking: deny everything in the namespace, then allow only the
+# Envoy gateway proxies to reach the app port. Wisecow needs no egress at all
+# (not even DNS). Kubelet probes are node-local and always allowed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wisecow-allow-from-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: wisecow
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+      ports:
+        - protocol: TCP
+          port: 4499

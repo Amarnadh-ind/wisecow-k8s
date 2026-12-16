@@ -1,0 +1,31 @@
+# Gateway API (successor to Ingress; ingress-nginx was retired in March 2026).
+# TLS is terminated here with the cert-manager certificate. Port 80 exists only
+# to redirect to HTTPS and to serve ACME HTTP-01 challenges.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: wisecow
+  labels:
+    app.kubernetes.io/name: wisecow
+spec:
+  gatewayClassName: envoy
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      hostname: wisecow.local
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: wisecow.local
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: wisecow-tls
+      allowedRoutes:
+        namespaces:
+          from: Same

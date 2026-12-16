@@ -1,0 +1,45 @@
+# Production overlay: real domain, Let's Encrypt certificate, cloud
+# LoadBalancer for the gateway, HPA-managed replicas.
+#
+# Before the first deploy, replace wisecow.example.com and the ACME e-mail
+# (or let CI do it from the WISECOW_HOST / ACME_EMAIL variables).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - letsencrypt-issuers.yaml
+  - acme-solver-networkpolicy.yaml
+
+images:
+  - name: wisecow
+    newName: ghcr.io/OWNER/wisecow # CI sets this to the pushed image digest
+    newTag: latest
+
+patches:
+  - target:
+      kind: Gateway
+      name: wisecow
+    patch: |-
+      - op: replace
+        path: /spec/listeners/0/hostname
+        value: wisecow.example.com
+      - op: replace
+        path: /spec/listeners/1/hostname
+        value: wisecow.example.com
+  - target:
+      kind: HTTPRoute
+    patch: |-
+      - op: replace
+        path: /spec/hostnames/0
+        value: wisecow.example.com
+  - target:
+      kind: Certificate
+      name: wisecow-tls
+    patch: |-
+      - op: replace
+        path: /spec/dnsNames/0
+        value: wisecow.example.com
+      - op: replace
+        path: /spec/issuerRef/name
+        value: letsencrypt-prod

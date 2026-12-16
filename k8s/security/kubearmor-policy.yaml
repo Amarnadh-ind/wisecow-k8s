@@ -1,0 +1,73 @@
+# KubeArmor runtime security for Wisecow (optional layer, needs KubeArmor).
+#
+#   karmor install                       # or the KubeArmor Helm chart
+#   kubectl apply -f k8s/security/kubearmor-policy.yaml
+#   karmor logs -n wisecow --logFilter=all   # watch alerts
+#
+# Policy 1 is a least-privilege process allow-list. It was derived by tracing
+# every execve() the app makes while serving requests (strace -f -e execve),
+# not by guessing. The namespace is annotated kubearmor-process-posture=block,
+# so anything not listed (shells for `kubectl exec`, apt, curl, a dropped
+# binary in /tmp...) is denied at the kernel (LSM) level.
+#
+# Recommended rollout: change `action: Allow` to `action: Audit`, run real
+# traffic, review `karmor logs`, then switch back to Allow to enforce.
+apiVersion: security.kubearmor.com/v1
+kind: KubeArmorPolicy
+metadata:
+  name: wisecow-process-allowlist
+  namespace: wisecow
+spec:
+  severity: 5
+  message: "Process outside the wisecow allow-list"
+  tags: ["zero-trust", "least-privilege", "MITRE-T1059"]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: wisecow
+  process:
+    matchPaths:
+      - path: /usr/bin/tini          # PID 1
+      - path: /app/wisecow.sh        # the app
+      - path: /usr/bin/env           # shebang: #!/usr/bin/env bash
+      - path: /usr/bin/bash
+      - path: /bin/bash
+      - path: /usr/bin/nc.openbsd    # nc -> /etc/alternatives/nc -> nc.openbsd
+      - path: /usr/bin/nc
+      - path: /usr/bin/cat
+      - path: /usr/games/fortune
+      - path: /usr/games/cowsay
+      - path: /usr/bin/perl          # cowsay is a perl script
+      - path: /usr/bin/date
+      - path: /usr/bin/sleep
+      - path: /usr/bin/mktemp
+      - path: /usr/bin/mkfifo
+      - path: /usr/bin/rm
+  action: Allow
+---
+# Policy 2: explicit denials that hold even if the allow-list is relaxed.
+apiVersion: security.kubearmor.com/v1
+kind: KubeArmorPolicy
+metadata:
+  name: wisecow-block-sensitive
+  namespace: wisecow
+spec:
+  severity: 8
+  message: "Sensitive access attempt in wisecow"
+  tags: ["zero-trust", "MITRE-T1552", "MITRE-T1046"]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: wisecow
+  file:
+    matchDirectories:
+      # Service-account tokens (none are mounted; this is defence in depth).
+      - dir: /run/secrets/kubernetes.io/
+        recursive: true
+    matchPaths:
+      - path: /etc/shadow
+      - path: /etc/gshadow
+  network:
+    matchProtocols:
+      # The app only needs TCP. Block raw/ICMP sockets (ping sweeps, scanners).
+      - protocol: raw
+      - protocol: icmp
+  action: Block
