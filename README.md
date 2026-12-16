@@ -1,8 +1,9 @@
 # Wisecow on Kubernetes: containerised, TLS-secured, continuously delivered
 
 [![CI/CD](https://github.com/Amarnadh-ind/wisecow-k8s/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/Amarnadh-ind/wisecow-k8s/actions/workflows/ci-cd.yml)
+[![Problem Statement 2](https://github.com/Amarnadh-ind/wisecow-k8s/actions/workflows/problem-statement-2.yml/badge.svg)](https://github.com/Amarnadh-ind/wisecow-k8s/actions/workflows/problem-statement-2.yml)
 
-AccuKnox DevOps Trainee Practical Assessment, **Problem Statement 1**.
+AccuKnox DevOps Trainee Practical Assessment: **Problem Statement 1** (this page) and **[Problem Statement 2](problem-statement-2/README.md)** (Bash automation scripts).
 The [Wisecow](https://github.com/nyrahul/wisecow) app (`fortune | cowsay` served over `netcat`) packaged as a hardened container, deployed to Kubernetes behind a TLS-terminating **Gateway API** gateway, and shipped by a GitHub Actions pipeline that builds, scans, signs, tests on a real cluster and deploys.
 
 ```
@@ -30,6 +31,15 @@ $ curl https://wisecow.local/
 | **Challenge:** continuous deployment | `ci-cd.yml` → `e2e`, `deploy` | Every commit is deployed to a fresh **kind** cluster and tested; `main` is deployed to your cluster pinned by **digest**, with automatic rollback |
 | **Challenge:** TLS | [`gateway.yaml`](k8s/base/gateway.yaml), [`certificate.yaml`](k8s/base/certificate.yaml) | cert-manager certificates (private CA locally, Let's Encrypt in production), HTTP→HTTPS 301, HSTS, TLS ≥ 1.2 |
 | Bonus: runtime zero-trust | [`k8s/security/`](k8s/security/kubearmor-policy.yaml) | KubeArmor least-privilege process allow-list, derived from a real `execve` trace |
+
+### Problem Statement 2
+
+Two of the four scripting objectives, in Bash, with their own tests and CI. Details and real output: **[problem-statement-2/README.md](problem-statement-2/README.md)**.
+
+| Objective | Script | Highlights |
+|---|---|---|
+| 1. System health monitoring | [`system-health-monitor.sh`](problem-statement-2/system-health-monitor.sh) | CPU (from `/proc/stat` deltas), memory, disk, process count; configurable thresholds; WARN/CRIT alerts to console + log; names the top CPU consumers; cron-friendly exit codes; loop mode |
+| 4. Application health checker | [`app-health-checker.sh`](problem-statement-2/app-health-checker.sh) | UP/DOWN from HTTP status codes; retries before alerting; timeout, DNS, TLS and refused-connection causes reported; optional body check; private-CA TLS; many targets from a file. CI proves it against the real Wisecow container |
 
 ---
 
@@ -125,7 +135,7 @@ A weekly scheduled run rebuilds the image, so Debian security fixes reach produc
 
 ### Enabling deployment to your own cluster
 
-The pipeline is green without any setup: if no cluster is configured, `deploy` reports "skipped", and the `e2e` job has already deployed and tested the build on kind. To deploy to a real cluster (GKE, EKS, AKS, k3s, ...):
+The pipeline is green without any setup: if no cluster is configured, the `deploy` job still passes, but its deployment steps are skipped and the run summary says **"Production deploy skipped"**. The `e2e` job has already deployed and tested the exact same build on a real kind cluster. To deploy to a real cluster (GKE, EKS, AKS, k3s, ...):
 
 1. **Settings → Environments → New environment** named `production` (add required reviewers for a manual approval gate, if wanted).
 2. In that environment add:
@@ -228,6 +238,10 @@ The e2e burst test (40 back-to-back requests) verifies this on every commit. The
 │   ├── deploy.sh                 # kustomize deploy, dry run, rollout wait, auto-rollback
 │   ├── kind-up.sh                # one-shot local environment
 │   └── smoke-test.sh             # HTTPS, headers, redirect, TLS, burst, hardening, NetworkPolicy
+├── problem-statement-2/           # Problem Statement 2: Bash scripts + tests (own README)
+│   ├── system-health-monitor.sh  # objective 1: CPU / memory / disk / process thresholds
+│   ├── app-health-checker.sh     # objective 4: HTTP UP/DOWN checker
+│   └── tests/                    # 23-case suite + mock HTTP server
 ├── k8s/
 │   ├── base/                     # Deployment, Service, Gateway, HTTPRoutes, Certificate, policies, HPA, PDB, NetworkPolicy
 │   ├── overlays/local/           # private CA, ClusterIP gateway, 2 fixed replicas
@@ -236,6 +250,7 @@ The e2e burst test (40 back-to-back requests) verifies this on every commit. The
 │   └── security/                 # KubeArmor policies
 └── .github/
     ├── workflows/ci-cd.yml       # lint → build/scan/sign/push + e2e → deploy
+    ├── workflows/problem-statement-2.yml  # shellcheck → tests → live demo vs. real Wisecow
     └── dependabot.yml
 ```
 

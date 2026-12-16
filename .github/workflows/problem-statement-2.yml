@@ -1,0 +1,93 @@
+# Problem Statement 2 - scripting
+#
+#   lint ──► test ──► live demo
+#
+#   lint:  shellcheck on every script
+#   test:  23-case suite against a mock HTTP server (UP/DOWN paths, exit codes, logging)
+#   live:  build the real Wisecow image, prove the health checker sees it UP,
+#          stop it, prove it is reported DOWN; run the system monitor on the runner
+#
+# Same supply-chain rules as ci-cd.yml: actions pinned to commit SHAs,
+# read-only token.
+name: Problem Statement 2
+
+on:
+  push:
+    branches: [main]
+    paths: ["problem-statement-2/**", ".github/workflows/problem-statement-2.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["problem-statement-2/**", ".github/workflows/problem-statement-2.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: problem-statement-2
+
+jobs:
+  lint:
+    name: ShellCheck
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: shellcheck --severity=style ./*.sh tests/*.sh
+
+  test:
+    name: Test suite
+    needs: lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run tests
+        run: ./tests/run-tests.sh
+
+  live:
+    name: Live demo against the real Wisecow container
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and start Wisecow
+        working-directory: .
+        run: |
+          docker build -t wisecow:ps2 .
+          docker run -d --name wisecow --read-only --tmpfs /tmp -p 4499:4499 wisecow:ps2
+          sleep 3
+
+      - name: Health checker reports UP while Wisecow runs
+        run: ./app-health-checker.sh -l app-health.log -b "<pre>" http://127.0.0.1:4499/
+
+      - name: Health checker reports DOWN once Wisecow is stopped
+        run: |
+          docker stop wisecow
+          if ./app-health-checker.sh -l app-health.log -r 2 -w 1 http://127.0.0.1:4499/; then
+            echo "::error::checker reported UP for a stopped app"; exit 1
+          fi
+          echo "Correctly reported DOWN (non-zero exit)."
+
+      - name: System monitor on the runner
+        run: |
+          set +e
+          ./system-health-monitor.sh -l health-monitor.log
+          echo "exit code: $? (1 means a threshold was breached on this runner, which is a valid result)"
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Application health checks"
+            echo '```'; cat app-health.log 2>/dev/null; echo '```'
+            echo "### System health monitor"
+            echo '```'; cat health-monitor.log 2>/dev/null; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
